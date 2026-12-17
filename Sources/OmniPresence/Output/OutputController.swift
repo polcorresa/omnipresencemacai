@@ -46,7 +46,7 @@ final class OutputController: OutputPresenting {
             .sizeThatFits(in: NSSize(width: ErrorView.width, height: screen.visibleFrame.height * 0.7))
         let size = NSSize(width: ErrorView.width, height: ceil(max(60, measured.height)))
         panel.setFrame(FloatingPanel.topCenterFrame(size: size, on: screen), display: true)
-        panel.present()
+        panel.present(takeFocus: false)
         errorHovered = false
         scheduleErrorDismiss()
     }
@@ -76,7 +76,7 @@ final class OutputController: OutputPresenting {
         if let screen {
             panel.setFrame(FloatingPanel.topCenterFrame(size: size, on: screen), display: true)
         }
-        panel.present()
+        panel.present(takeFocus: false)
     }
 
     private func answerPanelSize() -> NSSize {

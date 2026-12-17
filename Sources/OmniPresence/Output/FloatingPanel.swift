@@ -73,12 +73,14 @@ final class FloatingPanel: NSPanel {
 
     // MARK: - Showing / hiding
 
-    /// Fades in (or just brings to front if already visible) and makes key without activating the app.
-    func present() {
+    /// Fades in (or just brings to front if already visible), never activating the app.
+    /// With `takeFocus` false the panel appears without stealing keystrokes from whatever the user
+    /// is typing in; it becomes key (so Esc works) once clicked.
+    func present(takeFocus: Bool = true) {
         fadeGeneration += 1
         let wasVisible = isVisible && alphaValue > 0.99
         if !isVisible { alphaValue = 0 }
-        makeKeyAndOrderFront(nil)
+        if takeFocus { makeKeyAndOrderFront(nil) } else { orderFrontRegardless() }
         guard !wasVisible else { alphaValue = 1; return }
         NSAnimationContext.runAnimationGroup { ctx in
             ctx.duration = 0.16

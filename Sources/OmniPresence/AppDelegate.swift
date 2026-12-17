@@ -1,15 +1,298 @@
 import AppKit
+import KeyboardShortcuts
+import OmniCore
 
-// Placeholder shell: a menu bar icon with Quit. Wiring of all components happens at integration.
-final class AppDelegate: NSObject, NSApplicationDelegate {
+/// Wires every component together (SPEC.md):
+/// hotkeys → (capture) → prompt bar → RequestRunner → clipboard / dialog / error panel,
+/// plus the menu bar item, settings, login item and config live-reload.
+@MainActor
+final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
+    // Core
+    private let configStore = JSONConfigStore()
+    private let logger = JSONLLogger()
+    private let registry = ProviderRegistry.default
+    private var environment: ShellEnvironment?
+    private var environmentTask: Task<ShellEnvironment, Never>?
+    private var runner: RequestRunner?
+
+    // UI
+    private let promptBar = PromptBarController()
+    private let output = OutputController()
+    private let capture = ScreenCaptureService()
+    private let loginItems = LoginItemManager()
+    private lazy var settings = SettingsWindowController(
+        configStore: configStore,
+        detectedProviders: { [weak self] in
+            guard let self, let env = self.environment else { return [] }
+            return self.registry.detect(in: env).map(\.id)
+        },
+        configFileURL: configStore.fileURL,
+        loginItems: loginItems
+    )
     private var statusItem: NSStatusItem?
 
+    // Capture files we own until the request that uses them is done.
+    /// Screenshot currently attached to the prompt bar.
+    private var barAttachment: URL?
+    /// Screenshot of the request in flight (deleted when it finishes or is replaced).
+    private var inFlightImage: URL?
+    private var isCapturing = false
+
+    // MARK: - Launch
+
     func applicationDidFinishLaunching(_ notification: Notification) {
+        let firstRun = !UserDefaults.standard.bool(forKey: "didShowWelcome")
+
+        setUpStatusItem()
+        setUpPromptBar()
+        setUpHotkeys()
+        capture.purgeStaleCaptures()
+        _ = loginItems.syncWithConfig(configStore.config)
+        applyConfig(configStore.config)
+        configStore.observe { [weak self] config in
+            MainActor.assumeIsolated { self?.applyConfig(config) }
+        }
+
+        // GUI apps don't inherit the shell PATH: load it once, in the background.
+        let task = Task { await ShellEnvironmentLoader.load() }
+        environmentTask = task
+        Task { [weak self] in
+            let env = await task.value
+            self?.environmentDidLoad(env)
+        }
+
+        if firstRun {
+            UserDefaults.standard.set(true, forKey: "didShowWelcome")
+            showWelcome()
+        }
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        runner?.cancelCurrent()
+        capture.discard(inFlightImage)
+        capture.discard(barAttachment)
+        logger.flush()
+    }
+
+    private func environmentDidLoad(_ env: ShellEnvironment) {
+        environment = env
+        let config = configStore.config
+        let provider = registry.resolve(id: config.provider, in: env) ?? ClaudeProvider()
+        let runner = RequestRunner(provider: provider, config: config, environment: env, logger: logger)
+        runner.onRunningChange = { [weak self] running in self?.setBusy(running) }
+        self.runner = runner
+    }
+
+    private func applyConfig(_ config: AppConfig) {
+        promptBar.defaultOutputLabel = config.defaultOutput == .clipboard ? ("Copy", "Show") : ("Show", "Copy")
+        guard let runner else { return }
+        runner.config = config
+        if runner.provider.id != config.provider, let env = environment,
+           let provider = registry.resolve(id: config.provider, in: env) {
+            runner.provider = provider
+        }
+    }
+
+    // MARK: - Hotkeys
+
+    private func setUpHotkeys() {
+        KeyboardShortcuts.onKeyUp(for: .ask) { [weak self] in
+            MainActor.assumeIsolated { self?.askHotkey() }
+        }
+        KeyboardShortcuts.onKeyUp(for: .captureAndAsk) { [weak self] in
+            MainActor.assumeIsolated { self?.captureThenAsk() }
+        }
+    }
+
+    private func askHotkey() {
+        // Re-pressing while open keeps the attachment (show(nil) would drop it).
+        promptBar.show(attachment: barAttachment)
+    }
+
+    /// ⌥⇧Space, or 📷 in the bar: crosshair first, then the bar with the image attached.
+    private func captureThenAsk() {
+        guard !isCapturing else { return }
+        if promptBar.isVisible { promptBar.hide() }
+        isCapturing = true
+        Task { [weak self] in
+            guard let self else { return }
+            defer { self.isCapturing = false }
+            do {
+                if let url = try await self.capture.capture() {
+                    self.capture.discard(self.barAttachment)
+                    self.barAttachment = url
+                    self.promptBar.show(attachment: url)
+                } else if self.barAttachment != nil || self.promptBarHasDraft {
+                    // Esc on the crosshair after 📷: bring the bar back as it was.
+                    self.promptBar.show(attachment: self.barAttachment)
+                }
+            } catch let error as CaptureError {
+                self.output.presentError(error.localizedDescription)
+                if case .permissionDenied = error { self.capture.requestPermission() }
+            } catch {
+                self.output.presentError(error.localizedDescription)
+            }
+        }
+    }
+
+    /// True after 📷 hid the bar mid-draft (text is kept by the controller).
+    private var promptBarHasDraft = false
+
+    // MARK: - Prompt bar → runner → output
+
+    private func setUpPromptBar() {
+        promptBar.onSubmit = { [weak self] submission in self?.submit(submission) }
+        promptBar.onCaptureRequested = { [weak self] in
+            self?.promptBarHasDraft = true
+            self?.captureThenAsk()
+        }
+        promptBar.onCancel = { [weak self] attachment in
+            guard let self else { return }
+            self.promptBarHasDraft = false
+            self.capture.discard(attachment)
+            if attachment != self.barAttachment { self.capture.discard(self.barAttachment) }
+            self.barAttachment = nil
+        }
+    }
+
+    private func submit(_ submission: PromptSubmission) {
+        promptBarHasDraft = false
+        // An image removed with ✕ is no longer in the submission: delete it now.
+        if let attached = barAttachment, attached != submission.imageURL { capture.discard(attached) }
+        barAttachment = nil
+
+        let config = configStore.config
+        let mode = submission.useAlternateOutput ? config.defaultOutput.other : config.defaultOutput
+        let request = AIRequest(prompt: submission.text, imageURL: submission.imageURL, outputMode: mode)
+
+        // One request at a time: the runner kills the previous one (without calling its completion).
+        capture.discard(inFlightImage)
+        inFlightImage = submission.imageURL
+
+        Task { [weak self] in
+            guard let self else { return }
+            if self.runner == nil, let task = self.environmentTask { _ = await task.value }
+            guard let runner = self.runner else { return }
+            runner.submit(request) { [weak self] result in
+                guard let self else { return }
+                if self.inFlightImage == request.imageURL {
+                    self.capture.discard(self.inFlightImage)
+                    self.inFlightImage = nil
+                }
+                switch result {
+                case .success(let answer):
+                    self.output.present(answer: answer, mode: mode, playSound: self.configStore.config.completionSound)
+                case .failure(.cancelled):
+                    break
+                case .failure(let error):
+                    self.output.presentError(error.userMessage)
+                }
+            }
+        }
+    }
+
+    // MARK: - Menu bar
+
+    private func setUpStatusItem() {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         item.button?.image = NSImage(systemSymbolName: "sparkle", accessibilityDescription: "OmniPresence")
         let menu = NSMenu()
-        menu.addItem(withTitle: "Quit OmniPresence", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        menu.delegate = self
         item.menu = menu
         statusItem = item
+    }
+
+    /// The only sign of a running request: the icon dims.
+    private func setBusy(_ busy: Bool) {
+        statusItem?.button?.alphaValue = busy ? 0.4 : 1
+    }
+
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        menu.removeAllItems()
+
+        if let error = configStore.lastError {
+            let item = NSMenuItem(title: "⚠︎ config.json is invalid — using last good settings", action: #selector(openConfig), keyEquivalent: "")
+            item.target = self
+            item.toolTip = error
+            menu.addItem(item)
+        }
+        if !capture.hasPermission {
+            menu.addItem(item("⚠︎ Grant Screen Recording (for capture)…", #selector(grantScreenRecording)))
+        }
+        if environment != nil, let provider = runner?.provider, let env = environment,
+           env.executableURL(named: provider.id) == nil {
+            menu.addItem(disabled("⚠︎ \(provider.id) not found on PATH"))
+        }
+        if menu.numberOfItems > 0 { menu.addItem(.separator()) }
+
+        let ask = item("Ask…", #selector(menuAsk))
+        ask.setShortcut(for: .ask)
+        menu.addItem(ask)
+        let cap = item("Capture & Ask…", #selector(menuCapture))
+        cap.setShortcut(for: .captureAndAsk)
+        menu.addItem(cap)
+
+        let last = item("Last Answer", #selector(showLastAnswer))
+        last.isEnabled = output.hasLastAnswer
+        menu.addItem(last)
+        if runner?.isRunning == true {
+            menu.addItem(item("Stop Current Request", #selector(stopCurrent)))
+        }
+
+        menu.addItem(.separator())
+        menu.addItem(item("Settings…", #selector(openSettings), key: ","))
+        menu.addItem(item("Open Logs", #selector(openLogs)))
+        menu.addItem(.separator())
+        menu.addItem(item("Quit OmniPresence", #selector(quit), key: "q"))
+    }
+
+    private func item(_ title: String, _ action: Selector, key: String = "") -> NSMenuItem {
+        let item = NSMenuItem(title: title, action: action, keyEquivalent: key)
+        item.target = self
+        return item
+    }
+
+    private func disabled(_ title: String) -> NSMenuItem {
+        let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+        item.isEnabled = false
+        return item
+    }
+
+    @objc private func menuAsk() { askHotkey() }
+    @objc private func menuCapture() { captureThenAsk() }
+    @objc private func showLastAnswer() { output.showLastAnswer() }
+    @objc private func openSettings() { settings.showSettings() }
+    @objc private func grantScreenRecording() { capture.requestPermission() }
+    @objc private func quit() { NSApp.terminate(nil) }
+
+    @objc private func stopCurrent() {
+        runner?.cancelCurrent()
+        capture.discard(inFlightImage)
+        inFlightImage = nil
+    }
+
+    @objc private func openLogs() {
+        try? FileManager.default.createDirectory(at: logger.logsDirectory, withIntermediateDirectories: true)
+        NSWorkspace.shared.open(logger.logsDirectory)
+    }
+
+    @objc private func openConfig() {
+        NSWorkspace.shared.open(configStore.fileURL)
+    }
+
+    // MARK: - First run
+
+    private func showWelcome() {
+        let ask = KeyboardShortcuts.getShortcut(for: .ask)?.description ?? "⌥Space"
+        let cap = KeyboardShortcuts.getShortcut(for: .captureAndAsk)?.description ?? "⌥⇧Space"
+        let alert = NSAlert()
+        alert.messageText = "OmniPresence is running"
+        alert.informativeText = """
+        \(ask) to ask · \(cap) to capture & ask.
+        It lives in the menu bar (✦). Settings: \(configStore.fileURL.path)
+        """
+        alert.addButton(withTitle: "OK")
+        NSApp.activate()
+        alert.runModal()
     }
 }
