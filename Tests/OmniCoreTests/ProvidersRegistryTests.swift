@@ -19,8 +19,8 @@ final class ProvidersRegistryTests: XCTestCase {
         return ShellEnvironment(path: ["/nonexistent", dir.path], variables: [:])
     }
 
-    func testDefaultRegistryHasClaude() {
-        XCTAssertEqual(ProviderRegistry.default.providers.map(\.id), ["claude"])
+    func testDefaultRegistryProviders() {
+        XCTAssertEqual(ProviderRegistry.default.providers.map(\.id), ["claude", "codex", "custom"])
     }
 
     func testDetect() throws {

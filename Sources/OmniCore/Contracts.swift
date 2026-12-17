@@ -9,16 +9,27 @@ import Foundation
 public enum OutputMode: String, Codable, Sendable, CaseIterable {
     case clipboard
     case dialog
+    /// Paste the answer over the text that was selected (selected-text requests only).
+    case replace
 
     /// The mode used by the per-request override (⌘Enter).
     public var other: OutputMode { self == .clipboard ? .dialog : .clipboard }
+
+    /// Plain-text answers (no Markdown) for every mode except the dialog.
+    public var wantsPlainText: Bool { self != .dialog }
 }
 
 // MARK: - Config (persisted at ~/.config/omnipresence/config.json)
 
 public struct AppConfig: Codable, Equatable, Sendable {
     public var provider: String
-    public var model: String
+    /// Model per provider id ("" or missing = the CLI's own default).
+    public var models: [String: String]
+    /// Model of the active provider.
+    public var model: String {
+        get { models[provider] ?? "" }
+        set { models[provider] = newValue }
+    }
     public var defaultOutput: OutputMode
     public var completionSound: Bool
     public var timeoutSeconds: Int
@@ -28,6 +39,13 @@ public struct AppConfig: Codable, Equatable, Sendable {
     public var captureAutoSubmit: Bool
     /// The question sent with a screenshot when `captureAutoSubmit` is on.
     public var capturePrompt: String
+    /// Instruction sent with the selected text (⌥⇧T).
+    public var selectionPrompt: String
+    /// Where the answer to a selected-text request goes (default: replace the selection).
+    public var selectionOutput: OutputMode
+    /// Template for the "custom" provider, e.g. `mycli --model {model} --image {image} {prompt}`.
+    /// Placeholders: {prompt} {image} {model} {system}. Without {prompt}, the prompt goes to stdin.
+    public var customCommand: String
 
     public init(
         provider: String = "claude",
@@ -38,10 +56,17 @@ public struct AppConfig: Codable, Equatable, Sendable {
         systemPrompt: String = AppConfig.defaultSystemPrompt,
         launchAtLogin: Bool = true,
         captureAutoSubmit: Bool = true,
-        capturePrompt: String = AppConfig.defaultCapturePrompt
+        capturePrompt: String = AppConfig.defaultCapturePrompt,
+        selectionPrompt: String = AppConfig.defaultSelectionPrompt,
+        selectionOutput: OutputMode = .replace,
+        customCommand: String = "",
+        models: [String: String]? = nil
     ) {
         self.provider = provider
-        self.model = model
+        self.models = models ?? [provider: model]
+        self.selectionPrompt = selectionPrompt
+        self.selectionOutput = selectionOutput
+        self.customCommand = customCommand
         self.defaultOutput = defaultOutput
         self.completionSound = completionSound
         self.timeoutSeconds = timeoutSeconds
@@ -62,6 +87,13 @@ public struct AppConfig: Codable, Equatable, Sendable {
     Look at this screenshot and give the most useful answer: if it asks or shows a question, answer it; \
     if it shows an error, explain the cause and the fix; if it's text in another language, translate it; \
     otherwise summarize it briefly.
+    """
+
+    public static let defaultSelectionPrompt = """
+    Process the selected text below. If it contains an instruction for you (for example \
+    "translate to English: …" or "make this more formal: …"), follow it. If it is a question, answer it. \
+    Otherwise, fix its grammar and spelling, keeping its language, tone and formatting. \
+    Return only the resulting text, ready to replace the selection.
     """
 
     /// Appended to the system prompt when the answer goes to the clipboard.

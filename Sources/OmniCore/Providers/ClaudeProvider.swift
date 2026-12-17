@@ -51,7 +51,7 @@ public struct ClaudeProvider: AIProvider {
     /// Full argv (without the executable). The prompt is NOT included: it goes to stdin.
     public static func arguments(for request: AIRequest, config: AppConfig, globalMemory: String? = nil) -> [String] {
         var args = ["-p"]
-        args += ["--model=" + config.model]
+        if !config.model.isEmpty { args += ["--model=" + config.model] }
         args += ["--no-session-persistence", "--strict-mcp-config"]
         args += ["--setting-sources", ""]
         args += ["--tools"] + tools
@@ -64,7 +64,7 @@ public struct ClaudeProvider: AIProvider {
 
     public static func systemPrompt(config: AppConfig, outputMode: OutputMode, globalMemory: String? = nil) -> String {
         var s = config.systemPrompt
-        if outputMode == .clipboard { s += "\n" + AppConfig.clipboardSuffix }
+        if outputMode.wantsPlainText { s += "\n" + AppConfig.clipboardSuffix }
         if let memory = globalMemory?.trimmingCharacters(in: .whitespacesAndNewlines), !memory.isEmpty {
             s += "\n\n# User's global instructions (~/.claude/CLAUDE.md)\n\n" + memory
         }

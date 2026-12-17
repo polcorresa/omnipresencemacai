@@ -28,6 +28,9 @@ final class OutputController: OutputPresenting {
     func present(answer: String, mode: OutputMode, playSound: Bool) {
         lastAnswer = answer
         switch mode {
+        case .replace:
+            // Already pasted over the selection by the integrator: just remember it and chime.
+            if playSound { playCompletionSound() }
         case .clipboard:
             let pb = NSPasteboard.general
             pb.clearContents()

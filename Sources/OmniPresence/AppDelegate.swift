@@ -19,12 +19,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let promptBar = PromptBarController()
     private let output = OutputController()
     private let capture = ScreenCaptureService()
+    private let selection = SelectionService()
     private let loginItems = LoginItemManager()
     private lazy var settings = SettingsWindowController(
         configStore: configStore,
         detectedProviders: { [weak self] in
             guard let self, let env = self.environment else { return [] }
-            return self.registry.detect(in: env).map(\.id)
+            return self.registry.detect(in: env, config: self.configStore.config).map(\.id)
         },
         configFileURL: configStore.fileURL,
         loginItems: loginItems
@@ -77,7 +78,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func environmentDidLoad(_ env: ShellEnvironment) {
         environment = env
         let config = configStore.config
-        let provider = registry.resolve(id: config.provider, in: env) ?? ClaudeProvider()
+        let provider = registry.resolve(id: config.provider, in: env, config: config) ?? ClaudeProvider()
         let runner = RequestRunner(provider: provider, config: config, environment: env, logger: logger)
         runner.onRunningChange = { [weak self] running in self?.setBusy(running) }
         self.runner = runner
@@ -88,7 +89,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         guard let runner else { return }
         runner.config = config
         if runner.provider.id != config.provider, let env = environment,
-           let provider = registry.resolve(id: config.provider, in: env) {
+           let provider = registry.resolve(id: config.provider, in: env, config: config) {
             runner.provider = provider
         }
     }
@@ -101,6 +102,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         KeyboardShortcuts.onKeyUp(for: .captureAndAsk) { [weak self] in
             MainActor.assumeIsolated { self?.captureThenAsk() }
+        }
+        KeyboardShortcuts.onKeyUp(for: .askSelection) { [weak self] in
+            MainActor.assumeIsolated { self?.askAboutSelection() }
+        }
+    }
+
+    /// ⌥⇧T: read the selection in the frontmost app and send it straight away.
+    private func askAboutSelection() {
+        Task { [weak self] in
+            guard let self else { return }
+            do {
+                let context = try await self.selection.readSelection()
+                AppLog.ui.info("selection: \(context.text.count, privacy: .public) chars from \(context.appName, privacy: .public)")
+                let config = self.configStore.config
+                let prompt = config.selectionPrompt + "\n\n<selected_text>\n" + context.text + "\n</selected_text>"
+                self.submit(PromptSubmission(text: prompt, imageURL: nil, useAlternateOutput: false), selection: context)
+            } catch let error as SelectionError {
+                AppLog.ui.error("selection: \(error.localizedDescription, privacy: .public)")
+                self.output.presentError(error.localizedDescription)
+                if error == .accessibilityDenied { self.selection.requestPermission() }
+            } catch {
+                self.output.presentError(error.localizedDescription)
+            }
         }
     }
 
@@ -166,7 +190,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
-    private func submit(_ submission: PromptSubmission) {
+    private func submit(_ submission: PromptSubmission, selection context: SelectionContext? = nil) {
         AppLog.ui.info("submit (image=\(submission.imageURL != nil, privacy: .public), alternate=\(submission.useAlternateOutput, privacy: .public))")
         promptBarHasDraft = false
         // An image removed with ✕ is no longer in the submission: delete it now.
@@ -174,7 +198,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         barAttachment = nil
 
         let config = configStore.config
-        let mode = submission.useAlternateOutput ? config.defaultOutput.other : config.defaultOutput
+        let mode: OutputMode = context != nil
+            ? config.selectionOutput
+            : (submission.useAlternateOutput ? config.defaultOutput.other : config.defaultOutput)
         let request = AIRequest(prompt: submission.text, imageURL: submission.imageURL, outputMode: mode)
 
         // One request at a time: the runner kills the previous one (without calling its completion).
@@ -193,12 +219,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 }
                 switch result {
                 case .success(let answer):
-                    self.output.present(answer: answer, mode: mode, playSound: self.configStore.config.completionSound)
+                    let sound = self.configStore.config.completionSound
+                    if mode == .replace, let context {
+                        self.replace(context, with: answer, playSound: sound)
+                    } else {
+                        self.output.present(answer: answer, mode: mode, playSound: sound)
+                    }
                 case .failure(.cancelled):
                     break
                 case .failure(let error):
                     self.output.presentError(error.userMessage)
                 }
+            }
+        }
+    }
+
+    /// Pastes the answer over the original selection; falls back to the clipboard (plus a notice)
+    /// if the user switched apps meanwhile or pasting isn't possible.
+    private func replace(_ context: SelectionContext, with answer: String, playSound: Bool) {
+        Task { [weak self] in
+            guard let self else { return }
+            do {
+                try await self.selection.replaceSelection(in: context, with: answer)
+                self.output.present(answer: answer, mode: .replace, playSound: playSound)
+            } catch {
+                self.output.present(answer: answer, mode: .clipboard, playSound: playSound)
+                self.output.presentError(error.localizedDescription)
             }
         }
     }
@@ -228,6 +274,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             item.toolTip = error
             menu.addItem(item)
         }
+        if !selection.hasPermission {
+            menu.addItem(item("⚠︎ Grant Accessibility (for selected text)…", #selector(grantAccessibility)))
+        }
         if !capture.hasPermission {
             menu.addItem(item("⚠︎ Grant Screen Recording (for capture)…", #selector(grantScreenRecording)))
         }
@@ -243,6 +292,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let cap = item("Capture & Ask…", #selector(menuCapture))
         cap.setShortcut(for: .captureAndAsk)
         menu.addItem(cap)
+        let sel = item("Ask About Selection", #selector(menuSelection))
+        sel.setShortcut(for: .askSelection)
+        menu.addItem(sel)
 
         let last = item("Last Answer", #selector(showLastAnswer))
         last.isEnabled = output.hasLastAnswer
@@ -272,6 +324,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc private func menuAsk() { askHotkey() }
     @objc private func menuCapture() { captureThenAsk() }
+    @objc private func menuSelection() { askAboutSelection() }
+    @objc private func grantAccessibility() { selection.requestPermission() }
     @objc private func showLastAnswer() { output.showLastAnswer() }
     @objc private func openSettings() { settings.showSettings() }
     @objc private func grantScreenRecording() { capture.requestPermission() }

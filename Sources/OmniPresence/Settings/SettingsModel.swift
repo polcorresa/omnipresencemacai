@@ -26,7 +26,14 @@ final class SettingsModel: ObservableObject {
     @Published private(set) var loginItemNeedsApproval: Bool
 
     let configFileURL: URL
-    static let modelSuggestions = ["sonnet", "opus", "haiku"]
+    /// Model suggestions for the active provider ("" = the CLI's default model).
+    static func modelSuggestions(for provider: String) -> [String] {
+        switch provider {
+        case "claude": return ["sonnet", "opus", "haiku"]
+        case "codex": return ["", "gpt-5-codex", "gpt-5"]
+        default: return []
+        }
+    }
     static let timeoutRange = 10...3600
 
     private let store: ConfigStoring
@@ -61,9 +68,7 @@ final class SettingsModel: ObservableObject {
 
     /// Called each time the window is shown: re-reads PATH providers and login item state.
     func refresh() {
-        var list = detectedProviders()
-        if !list.contains(config.provider) { list.insert(config.provider, at: 0) }
-        providers = list
+        refreshProviders()
         refreshLoginItemState()
         apply(store.config)
     }
@@ -71,7 +76,12 @@ final class SettingsModel: ObservableObject {
     private func apply(_ newConfig: AppConfig) {
         applyingExternal = true
         defer { applyingExternal = false }
-        if config != newConfig { config = newConfig }
+        if config != newConfig {
+            let customChanged = config.customCommand != newConfig.customCommand
+            config = newConfig
+            // Setting a custom command can make the "custom" provider available.
+            if customChanged { refreshProviders() }
+        }
         if pendingCommits[.model] == nil, modelDraft != newConfig.model {
             modelDraft = newConfig.model
         }
@@ -133,7 +143,7 @@ final class SettingsModel: ObservableObject {
         switch field {
         case .model:
             let value = modelDraft.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !value.isEmpty else { return } // keep last valid model; draft stays editable
+            // Empty = let the CLI pick its default model.
             write { $0.model = value }
         case .systemPrompt:
             write { $0.systemPrompt = systemPromptDraft }
@@ -181,6 +191,12 @@ final class SettingsModel: ObservableObject {
     }
 
     func openLoginItemsSettings() { loginItems.openSystemSettings() }
+
+    private func refreshProviders() {
+        var list = detectedProviders()
+        if !list.contains(store.config.provider) { list.insert(store.config.provider, at: 0) }
+        if providers != list { providers = list }
+    }
 
     private func refreshLoginItemState() {
         launchAtLogin = loginItems.isEnabled

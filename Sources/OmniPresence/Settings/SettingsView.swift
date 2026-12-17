@@ -37,6 +37,7 @@ struct SettingsView: View {
         Section("Shortcuts") {
             KeyboardShortcuts.Recorder("Ask", name: .ask)
             KeyboardShortcuts.Recorder("Capture & ask", name: .captureAndAsk)
+            KeyboardShortcuts.Recorder("Ask about selection", name: .askSelection)
         }
     }
 
@@ -52,15 +53,15 @@ struct SettingsView: View {
 
             LabeledContent("Model") {
                 HStack(spacing: 4) {
-                    TextField("Model", text: $model.modelDraft, prompt: Text("sonnet"))
+                    TextField("Model", text: $model.modelDraft, prompt: Text("CLI default"))
                         .labelsHidden()
                         .textFieldStyle(.roundedBorder)
                         .focused($focus, equals: .model)
                         .onSubmit { model.commitModel() }
                         .frame(maxWidth: 180)
                     Menu {
-                        ForEach(SettingsModel.modelSuggestions, id: \.self) { name in
-                            Button(name) { model.chooseModel(name) }
+                        ForEach(SettingsModel.modelSuggestions(for: model.config.provider), id: \.self) { name in
+                            Button(name.isEmpty ? "CLI default" : name) { model.chooseModel(name) }
                         }
                     } label: {
                         Image(systemName: "chevron.down")
@@ -70,6 +71,14 @@ struct SettingsView: View {
                     .fixedSize()
                     .help("Suggestions")
                 }
+            }
+
+            VStack(alignment: .leading, spacing: 4) {
+                TextField("Custom command", text: model.binding(\.customCommand),
+                          prompt: Text("mycli --model {model} {prompt}"))
+                Text("Any CLI, run without a shell. Placeholders: {prompt} {image} {model} {system}; without {prompt} the prompt goes to stdin. Once set, \"custom\" appears as a provider. No read-only sandbox.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
 
             Stepper(value: model.timeoutBinding, in: SettingsModel.timeoutRange, step: 10) {
@@ -87,6 +96,11 @@ struct SettingsView: View {
             .pickerStyle(.segmented)
             Toggle("Completion sound", isOn: model.binding(\.completionSound))
             Toggle("Capture & ask sends immediately", isOn: model.binding(\.captureAutoSubmit))
+            Picker("Selected text answer", selection: model.binding(\.selectionOutput)) {
+                Text("Replace selection").tag(OutputMode.replace)
+                Text("Clipboard").tag(OutputMode.clipboard)
+                Text("Dialog").tag(OutputMode.dialog)
+            }
         } header: {
             Text("Output")
         } footer: {

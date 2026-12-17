@@ -12,6 +12,8 @@ extension KeyboardShortcuts.Name {
     static let ask = Self("ask", default: .init(.space, modifiers: [.option]))
     /// ⌥⇧Space: capture a region first, then open the prompt bar with it attached.
     static let captureAndAsk = Self("captureAndAsk", default: .init(.space, modifiers: [.option, .shift]))
+    /// ⌥⇧T: send the selected text in any app straight to the AI.
+    static let askSelection = Self("askSelection", default: .init(.t, modifiers: [.option, .shift]))
 }
 
 // MARK: - Prompt bar

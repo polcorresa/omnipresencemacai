@@ -227,6 +227,7 @@ private struct LenientConfig: Decodable {
     private enum Keys: String, CodingKey {
         case provider, model, defaultOutput, completionSound, timeoutSeconds, systemPrompt, launchAtLogin
         case captureAutoSubmit, capturePrompt
+        case models, selectionPrompt, selectionOutput, customCommand
     }
 
     init(from decoder: Decoder) throws {
@@ -235,16 +236,30 @@ private struct LenientConfig: Decodable {
         func value<T: Decodable>(_ key: Keys, _ fallback: T) -> T {
             ((try? c.decodeIfPresent(T.self, forKey: key)) ?? nil) ?? fallback
         }
+        let provider = value(.provider, d.provider)
+        // Per-provider models; a legacy top-level "model" applies to the configured provider.
+        var models = d.models
+        if let stored = (try? c.decodeIfPresent([String: String].self, forKey: .models)) ?? nil {
+            models = stored
+        } else if let legacy = (try? c.decodeIfPresent(String.self, forKey: .model)) ?? nil {
+            models = [provider: legacy]
+        }
+        // "replace" only makes sense for selected text: the bar's default falls back to clipboard.
+        var defaultOutput = value(.defaultOutput, d.defaultOutput)
+        if defaultOutput == .replace { defaultOutput = .clipboard }
         config = AppConfig(
-            provider: value(.provider, d.provider),
-            model: value(.model, d.model),
-            defaultOutput: value(.defaultOutput, d.defaultOutput),
+            provider: provider,
+            defaultOutput: defaultOutput,
             completionSound: value(.completionSound, d.completionSound),
             timeoutSeconds: value(.timeoutSeconds, d.timeoutSeconds),
             systemPrompt: value(.systemPrompt, d.systemPrompt),
             launchAtLogin: value(.launchAtLogin, d.launchAtLogin),
             captureAutoSubmit: value(.captureAutoSubmit, d.captureAutoSubmit),
-            capturePrompt: value(.capturePrompt, d.capturePrompt)
+            capturePrompt: value(.capturePrompt, d.capturePrompt),
+            selectionPrompt: value(.selectionPrompt, d.selectionPrompt),
+            selectionOutput: value(.selectionOutput, d.selectionOutput),
+            customCommand: value(.customCommand, d.customCommand),
+            models: models
         )
     }
 }
