@@ -54,7 +54,29 @@ final class PromptBarController: NSObject, PromptBarPresenting, NSWindowDelegate
         panel.orderFrontRegardless()
         panel.makeKey()
         focusText()
+        shownAt = Date()
         installDismissObservers()
+    }
+
+    /// When the bar was last shown. Right after the capture crosshair closes, macOS re-activates the
+    /// previously frontmost app; that must not count as "the user switched away" and cancel the bar.
+    private var shownAt = Date.distantPast
+    private static let dismissGracePeriod: TimeInterval = 1.0
+
+    /// True while focus changes are most likely caused by the system, not the user.
+    private var inGracePeriod: Bool { Date().timeIntervalSince(shownAt) < Self.dismissGracePeriod }
+
+    /// Inside the grace period, take focus back instead of cancelling.
+    private func reclaimFocusOrCancel(_ reason: String) {
+        if inGracePeriod {
+            AppLog.ui.debug("prompt bar: ignoring \(reason, privacy: .public) during grace period")
+            panel?.orderFrontRegardless()
+            panel?.makeKey()
+            focusText()
+        } else {
+            AppLog.ui.debug("prompt bar: cancel (\(reason, privacy: .public))")
+            cancel()
+        }
     }
 
     func hide() {
@@ -100,7 +122,7 @@ final class PromptBarController: NSObject, PromptBarPresenting, NSWindowDelegate
 
     func windowDidResignKey(_ notification: Notification) {
         guard !isHidingProgrammatically, panel?.isVisible == true else { return }
-        cancel()
+        reclaimFocusOrCancel("resigned key")
     }
 
     // MARK: Setup
@@ -186,7 +208,7 @@ final class PromptBarController: NSObject, PromptBarPresenting, NSWindowDelegate
                 guard app?.processIdentifier != ProcessInfo.processInfo.processIdentifier else { return }
                 MainActor.assumeIsolated {
                     guard let self, self.isVisible else { return }
-                    self.cancel()
+                    self.reclaimFocusOrCancel("app activated: \(app?.localizedName ?? "?")")
                 }
             }
         }

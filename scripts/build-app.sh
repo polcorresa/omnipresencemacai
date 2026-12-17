@@ -77,7 +77,16 @@ WARN
 fi
 
 bold "==> Signing with: $IDENTITY_DESC"
-codesign --force --deep --options runtime --timestamp=none --sign "$IDENTITY" "$APP"
+if [[ "$IDENTITY" == "-" ]]; then
+  # Ad-hoc: the default designated requirement is the binary's hash, which changes on every
+  # build, so macOS forgets the Screen Recording permission. Pin it to the bundle id instead
+  # (weaker, but fine for a personal app) so the permission survives rebuilds.
+  BUNDLE_ID="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP/Contents/Info.plist")"
+  codesign --force --deep --options runtime --timestamp=none --sign - \
+    --requirements "=designated => identifier \"$BUNDLE_ID\"" "$APP"
+else
+  codesign --force --deep --options runtime --timestamp=none --sign "$IDENTITY" "$APP"
+fi
 codesign --verify --deep --strict "$APP"
 echo "    signature verified"
 codesign -d -r- "$APP" 2>&1 | sed -n 's/^designated => /    designated requirement: /p'

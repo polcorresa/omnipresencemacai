@@ -24,6 +24,10 @@ public struct AppConfig: Codable, Equatable, Sendable {
     public var timeoutSeconds: Int
     public var systemPrompt: String
     public var launchAtLogin: Bool
+    /// ⌥⇧Space sends the screenshot straight away (with `capturePrompt`) instead of opening the bar.
+    public var captureAutoSubmit: Bool
+    /// The question sent with a screenshot when `captureAutoSubmit` is on.
+    public var capturePrompt: String
 
     public init(
         provider: String = "claude",
@@ -32,7 +36,9 @@ public struct AppConfig: Codable, Equatable, Sendable {
         completionSound: Bool = true,
         timeoutSeconds: Int = 180,
         systemPrompt: String = AppConfig.defaultSystemPrompt,
-        launchAtLogin: Bool = true
+        launchAtLogin: Bool = true,
+        captureAutoSubmit: Bool = true,
+        capturePrompt: String = AppConfig.defaultCapturePrompt
     ) {
         self.provider = provider
         self.model = model
@@ -41,6 +47,8 @@ public struct AppConfig: Codable, Equatable, Sendable {
         self.timeoutSeconds = timeoutSeconds
         self.systemPrompt = systemPrompt
         self.launchAtLogin = launchAtLogin
+        self.captureAutoSubmit = captureAutoSubmit
+        self.capturePrompt = capturePrompt
     }
 
     public static let `default` = AppConfig()
@@ -48,6 +56,12 @@ public struct AppConfig: Codable, Equatable, Sendable {
     public static let defaultSystemPrompt = """
     You are a desktop assistant. Reply with only the answer: no preamble, no closing remarks. \
     Match the user's language. You may read files on this Mac to answer; you cannot modify anything.
+    """
+
+    public static let defaultCapturePrompt = """
+    Look at this screenshot and give the most useful answer: if it asks or shows a question, answer it; \
+    if it shows an error, explain the cause and the fix; if it's text in another language, translate it; \
+    otherwise summarize it briefly.
     """
 
     /// Appended to the system prompt when the answer goes to the clipboard.

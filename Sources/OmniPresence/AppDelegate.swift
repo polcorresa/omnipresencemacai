@@ -118,7 +118,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             guard let self else { return }
             defer { self.isCapturing = false }
             do {
-                if let url = try await self.capture.capture() {
+                AppLog.capture.info("capture: starting (permission=\(self.capture.hasPermission, privacy: .public))")
+                let url = try await self.capture.capture()
+                AppLog.capture.info("capture: finished, file=\(url?.lastPathComponent ?? "none (cancelled)", privacy: .public)")
+                let config = self.configStore.config
+                if let url, !self.promptBarHasDraft, config.captureAutoSubmit {
+                    // ⌥⇧Space: no bar, send the screenshot straight away.
+                    self.capture.discard(self.barAttachment)
+                    self.barAttachment = nil
+                    self.submit(PromptSubmission(text: config.capturePrompt, imageURL: url, useAlternateOutput: false))
+                } else if let url {
                     self.capture.discard(self.barAttachment)
                     self.barAttachment = url
                     self.promptBar.show(attachment: url)
@@ -127,6 +136,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                     self.promptBar.show(attachment: self.barAttachment)
                 }
             } catch let error as CaptureError {
+                AppLog.capture.error("capture: failed: \(error.localizedDescription, privacy: .public)")
                 self.output.presentError(error.localizedDescription)
                 if case .permissionDenied = error { self.capture.requestPermission() }
             } catch {
@@ -148,6 +158,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         promptBar.onCancel = { [weak self] attachment in
             guard let self else { return }
+            AppLog.ui.info("prompt bar cancelled (attachment=\(attachment != nil, privacy: .public))")
             self.promptBarHasDraft = false
             self.capture.discard(attachment)
             if attachment != self.barAttachment { self.capture.discard(self.barAttachment) }
@@ -156,6 +167,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private func submit(_ submission: PromptSubmission) {
+        AppLog.ui.info("submit (image=\(submission.imageURL != nil, privacy: .public), alternate=\(submission.useAlternateOutput, privacy: .public))")
         promptBarHasDraft = false
         // An image removed with ✕ is no longer in the submission: delete it now.
         if let attached = barAttachment, attached != submission.imageURL { capture.discard(attached) }

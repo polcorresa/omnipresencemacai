@@ -86,10 +86,11 @@ struct SettingsView: View {
             }
             .pickerStyle(.segmented)
             Toggle("Completion sound", isOn: model.binding(\.completionSound))
+            Toggle("Capture & ask sends immediately", isOn: model.binding(\.captureAutoSubmit))
         } header: {
             Text("Output")
         } footer: {
-            Text("⌘↩ uses the other one.")
+            Text("⌘↩ uses the other one. Capture & ask without the bar sends the screenshot with \"capturePrompt\" from config.json.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }

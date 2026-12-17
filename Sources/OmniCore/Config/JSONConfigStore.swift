@@ -226,6 +226,7 @@ private struct LenientConfig: Decodable {
 
     private enum Keys: String, CodingKey {
         case provider, model, defaultOutput, completionSound, timeoutSeconds, systemPrompt, launchAtLogin
+        case captureAutoSubmit, capturePrompt
     }
 
     init(from decoder: Decoder) throws {
@@ -241,7 +242,9 @@ private struct LenientConfig: Decodable {
             completionSound: value(.completionSound, d.completionSound),
             timeoutSeconds: value(.timeoutSeconds, d.timeoutSeconds),
             systemPrompt: value(.systemPrompt, d.systemPrompt),
-            launchAtLogin: value(.launchAtLogin, d.launchAtLogin)
+            launchAtLogin: value(.launchAtLogin, d.launchAtLogin),
+            captureAutoSubmit: value(.captureAutoSubmit, d.captureAutoSubmit),
+            capturePrompt: value(.capturePrompt, d.capturePrompt)
         )
     }
 }
