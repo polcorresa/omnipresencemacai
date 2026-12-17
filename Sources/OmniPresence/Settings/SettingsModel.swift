@@ -31,6 +31,7 @@ final class SettingsModel: ObservableObject {
         switch provider {
         case "claude": return ["sonnet", "opus", "haiku"]
         case "codex": return ["", "gpt-5-codex", "gpt-5"]
+        case "agy": return ["", "gemini-4-neon-high", "gemini-4-carbon-medium", "claude-sonnet-5-5-medium"]
         default: return []
         }
     }

@@ -1,10 +1,10 @@
 import Foundation
 
-/// Known AI CLI adapters: Claude Code, Codex, and a user-defined custom command.
+/// Known AI CLI adapters: Claude Code, Codex, Antigravity, and a user-defined custom command.
 public struct ProviderRegistry: Sendable {
     public let providers: [any AIProvider]
 
-    public init(providers: [any AIProvider] = [ClaudeProvider(), CodexProvider(), CustomCommandProvider()]) {
+    public init(providers: [any AIProvider] = [ClaudeProvider(), CodexProvider(), AgyProvider(), CustomCommandProvider()]) {
         self.providers = providers
     }
 

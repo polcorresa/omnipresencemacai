@@ -8,7 +8,7 @@
 
 - Apple Silicon Mac, macOS 15 or later
 - Xcode or the Command Line Tools (Swift 6)
-- At least one AI CLI installed and logged in: `claude` (default) or `codex`. Or any other CLI, through a custom command (see [Providers](#providers))
+- At least one AI CLI installed and logged in: `claude` (default), `codex` or `agy` (Antigravity). Or any other CLI, through a custom command (see [Providers](#providers))
 - Recommended: a free **Apple Development** signing certificate (see [Signing](#signing))
 
 ## Install
@@ -54,6 +54,7 @@ Pick the provider and its model in Settings. Each provider remembers its own mod
 |---|---|
 | `claude` | Claude Code (`claude`) |
 | `codex` | `codex exec` in a read-only sandbox |
+| `agy` | Antigravity (`agy --print`), read-only: file edits and shell commands are blocked |
 | `custom` | the `customCommand` template from the config |
 
 A custom command is a template with the placeholders `{prompt}`, `{image}`, `{model}` and `{system}`, for example:
@@ -65,7 +66,7 @@ llm -m {model} --system {system} {prompt}
 - It is split into arguments like a shell command would be, but it is **never run through a shell**: no pipes, `$VAR` or globbing.
 - Without `{prompt}`, the prompt is sent on stdin.
 - When there's no screenshot, `{image}` and the option right before it (e.g. `--image {image}`) are left out.
-- Unlike the Claude and Codex providers, a custom command runs with no sandbox.
+- Unlike the built-in providers, a custom command runs with no sandbox.
 
 ## Permissions
 
