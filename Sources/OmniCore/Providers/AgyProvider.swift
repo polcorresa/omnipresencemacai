@@ -59,9 +59,12 @@ public struct AgyProvider: AIProvider {
         return args
     }
 
-    /// System prompt + (plain-text note) + the user's prompt + (screenshot path).
+    /// agy gives up with an empty answer when a tool is soft-denied, so tell it the limits up front.
+    public static let noShellNote = "You cannot run shell or terminal commands here, and you cannot create or edit files: never try. Use only your file-reading and search tools. If those aren't enough, answer from what you already know."
+
+    /// System prompt + (no-shell note) + (plain-text note) + the user's prompt + (screenshot path).
     public static func prompt(for request: AIRequest, config: AppConfig) -> String {
-        var system = config.systemPrompt
+        var system = config.systemPrompt + "\n" + noShellNote
         if request.outputMode.wantsPlainText { system += "\n" + AppConfig.clipboardSuffix }
         var s = "<instructions>\n\(system)\n</instructions>\n\n\(request.prompt)"
         if let image = request.imageURL {
@@ -76,21 +79,21 @@ public struct AgyProvider: AIProvider {
               let obj = try? JSONSerialization.jsonObject(with: Data(stdout[start...].utf8)) as? [String: Any]
         else {
             let text = stdout.trimmingCharacters(in: .whitespacesAndNewlines)
-            if text.isEmpty { throw ProviderError.nonZeroExit(code: 0, stderr: lastLines(stderr)) }
+            if text.isEmpty { throw ProviderError.failed(stderr.isEmpty ? "agy returned an empty answer" : "agy: " + lastLines(stderr)) }
             return text
         }
         let response = ((obj["response"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         let status = (obj["status"] as? String) ?? "SUCCESS"
         if status != "SUCCESS" {
-            throw ProviderError.nonZeroExit(code: 0, stderr: lastLines(response.isEmpty ? stderr : response))
+            throw ProviderError.failed("agy: " + lastLines(response.isEmpty ? stderr : response))
         }
         if response.isEmpty {
             if let denied = obj["denied_actions"] as? [[String: Any]], !denied.isEmpty {
                 let actions = Set(denied.compactMap { $0["action"] as? String }).sorted().joined(separator: ", ")
-                throw ProviderError.nonZeroExit(
-                    code: 0, stderr: "agy stopped: it needed a blocked action (\(actions)). OmniPresence runs agy read-only, with no shell commands.")
+                throw ProviderError.failed(
+                    "agy gave no answer: it tried a blocked action (\(actions)). OmniPresence runs agy read-only, with no shell commands.")
             }
-            throw ProviderError.nonZeroExit(code: 0, stderr: lastLines(stderr.isEmpty ? "agy returned an empty answer" : stderr))
+            throw ProviderError.failed(stderr.isEmpty ? "agy returned an empty answer" : "agy: " + lastLines(stderr))
         }
         return response
     }

@@ -14,6 +14,7 @@ final class ProvidersAgyTests: XCTestCase {
         XCTAssertTrue(args[0].contains("-rf hi"))
         XCTAssertTrue(args[0].contains("[Attached screenshot: \(image.path)]"))
         XCTAssertTrue(args[0].contains(AppConfig.clipboardSuffix))
+        XCTAssertTrue(args[0].contains(AgyProvider.noShellNote))
         XCTAssertTrue(args.contains("--sandbox"))
         XCTAssertTrue(args.contains("--disable-slash-commands"))
         XCTAssertEqual(args[args.firstIndex(of: "--output-format")! + 1], "json")
@@ -43,7 +44,7 @@ final class ProvidersAgyTests: XCTestCase {
 
         let denied = #"{"status":"SUCCESS","response":"","denied_actions":[{"action":"command","display_name":"Bash"}]}"#
         XCTAssertThrowsError(try AgyProvider.parseAnswer(stdout: "jetski: notice\n" + denied, stderr: "")) { error in
-            guard case ProviderError.nonZeroExit(_, let msg) = error else { return XCTFail("\(error)") }
+            guard case ProviderError.failed(let msg) = error else { return XCTFail("\(error)") }
             XCTAssertTrue(msg.contains("command"))
         }
 

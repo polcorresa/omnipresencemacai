@@ -130,6 +130,8 @@ public enum ProviderError: Error, Equatable, Sendable {
     case cancelled
     case nonZeroExit(code: Int32, stderr: String)
     case launchFailed(String)
+    /// The CLI finished but produced no usable answer; the message is shown as is.
+    case failed(String)
 
     /// Short, human-readable message for the error panel.
     public var userMessage: String {
@@ -142,6 +144,7 @@ public enum ProviderError: Error, Equatable, Sendable {
             let detail = stderr.trimmingCharacters(in: .whitespacesAndNewlines)
             return detail.isEmpty ? "Exited with code \(code)" : "Exited with code \(code): \(detail.prefix(300))"
         case .launchFailed(let why): return "Could not start: \(why)"
+        case .failed(let why): return why
         }
     }
 }
