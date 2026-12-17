@@ -20,7 +20,7 @@ final class ProvidersRegistryTests: XCTestCase {
     }
 
     func testDefaultRegistryProviders() {
-        XCTAssertEqual(ProviderRegistry.default.providers.map(\.id), ["claude", "codex", "custom"])
+        XCTAssertEqual(ProviderRegistry.default.providers.map(\.id), ["claude", "codex", "agy", "custom"])
     }
 
     func testDetect() throws {
