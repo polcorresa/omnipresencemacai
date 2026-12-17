@@ -253,11 +253,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func setUpStatusItem() {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-        item.button?.image = NSImage(systemSymbolName: "sparkle", accessibilityDescription: "OmniPresence")
+        item.button?.image = Self.statusBarImage()
         let menu = NSMenu()
         menu.delegate = self
         item.menu = menu
         statusItem = item
+    }
+
+    /// A solid rounded square. Drawn as a template image so the menu bar tints it for light and dark mode.
+    private static func statusBarImage() -> NSImage {
+        let canvas = NSSize(width: 18, height: 18)
+        let side: CGFloat = 13
+        let image = NSImage(size: canvas, flipped: false) { _ in
+            let rect = NSRect(x: (canvas.width - side) / 2, y: (canvas.height - side) / 2, width: side, height: side)
+            NSColor.black.setFill()
+            NSBezierPath(roundedRect: rect, xRadius: 3.5, yRadius: 3.5).fill()
+            return true
+        }
+        image.isTemplate = true
+        image.accessibilityDescription = "OmniPresence"
+        return image
     }
 
     /// The only sign of a running request: the icon dims.

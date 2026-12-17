@@ -2,13 +2,13 @@
 
 # OmniPresenceMacAI
 
-**OmniPresence** is a personal, always-available AI launcher for the macOS menu bar. Press a hotkey anywhere, ask a question (optionally about a screenshot), and get the answer silently on the clipboard or in a floating panel. The AI is whatever CLI is on your PATH (Claude Code by default). See [SPEC.md](SPEC.md).
+**OmniPresence** is a personal, always-available AI launcher for the macOS menu bar. Press a hotkey anywhere, ask a question (optionally about a screenshot or the text you have selected), and get the answer silently on the clipboard, in a floating panel, or pasted over your selection. The AI is whatever CLI is on your PATH: Claude Code (default), Codex, or any command you configure. See [SPEC.md](SPEC.md).
 
 ## Requirements
 
 - Apple Silicon Mac, macOS 15 or later
 - Xcode or the Command Line Tools (Swift 6)
-- The `claude` CLI installed and logged in (`claude` works in your terminal)
+- At least one AI CLI installed and logged in: `claude` (default) or `codex`. Or any other CLI, through a custom command (see [Providers](#providers))
 - Recommended: a free **Apple Development** signing certificate (see [Signing](#signing))
 
 ## Install
@@ -17,7 +17,7 @@
 make install
 ```
 
-This builds a release `.app`, signs it, copies it to `~/Applications/OmniPresence.app` (replacing any older copy) and launches it. It lives only in the menu bar, with no Dock icon. Install it this way rather than running from `build/`: launch at login (`SMAppService`) works best when the app stays in one stable location.
+This builds a release `.app`, signs it, copies it to `~/Applications/OmniPresence.app` (replacing any older copy) and launches it. It lives only in the menu bar (a solid rounded square that dims while a request is running), with no Dock icon. Install it this way rather than running from `build/`: launch at login (`SMAppService`) works best when the app stays in one stable location.
 
 | Command | What it does |
 |---|---|
@@ -35,16 +35,42 @@ This builds a release `.app`, signs it, copies it to `~/Applications/OmniPresenc
 |---|---|
 | Ask | `⌥Space` |
 | Capture & ask | `⌥⇧Space` |
+| Ask about selected text | `⌥⇧T` |
 
-Both can be changed in Settings.
+All three can be changed in Settings.
+
+- **Ask**: opens the prompt bar. `Enter` sends the question, `⌘Enter` sends it with the other output mode (clipboard ↔ panel), `Esc` closes the bar.
+- **Capture & ask**: takes a screenshot. By default it sends it straight away with the capture prompt (`captureAutoSubmit`). Turn that off to type your own question first.
+- **Ask about selected text**: sends the selected text with the selection prompt and, by default, pastes the answer over the selection. Your clipboard is restored afterwards. If you've switched to another app by the time the answer arrives, it goes to the clipboard instead.
 
 - Config: `~/.config/omnipresence/config.json` (reloaded live when it changes)
 - Logs: `~/Library/Logs/OmniPresence/` (one JSONL file per day, kept for 14 days)
 
+## Providers
+
+Pick the provider and its model in Settings. Each provider remembers its own model.
+
+| Provider | Runs |
+|---|---|
+| `claude` | Claude Code (`claude`) |
+| `codex` | `codex exec` in a read-only sandbox |
+| `custom` | the `customCommand` template from the config |
+
+A custom command is a template with the placeholders `{prompt}`, `{image}`, `{model}` and `{system}`, for example:
+
+```
+llm -m {model} --system {system} {prompt}
+```
+
+- It is split into arguments like a shell command would be, but it is **never run through a shell**: no pipes, `$VAR` or globbing.
+- Without `{prompt}`, the prompt is sent on stdin.
+- When there's no screenshot, `{image}` and the option right before it (e.g. `--image {image}`) are left out.
+- Unlike the Claude and Codex providers, a custom command runs with no sandbox.
+
 ## Permissions
 
 - **Screen Recording**: only needed for Capture & ask. macOS asks the first time you capture.
-- No Accessibility permission is needed.
+- **Accessibility**: only needed for Ask about selected text, to read the selection and paste the answer. Grant it from the menu bar menu (**Grant Accessibility…**) or in System Settings › Privacy & Security › Accessibility.
 
 ## Signing
 
@@ -52,7 +78,7 @@ macOS ties the Screen Recording permission to the app's code signature. The buil
 
 1. `SIGN_IDENTITY`, if set: `make install SIGN_IDENTITY="Apple Development: you@example.com (TEAMID)"`
 2. The first `Apple Development:` identity from `security find-identity -v -p codesigning`
-3. Ad-hoc (`-`), with a loud warning. An ad-hoc signature changes on every build, so **macOS forgets the Screen Recording permission after every rebuild**.
+3. Ad-hoc (`-`), with a loud warning. An ad-hoc signature normally changes on every build, which would make macOS forget the permission. To avoid that, the build pins the ad-hoc signature's designated requirement to the bundle id (`com.omnipresence.mac`), so permissions usually survive rebuilds. A real certificate is still the more reliable option.
 
 To get a free Apple Development certificate: open Xcode → Settings → Accounts, add your Apple ID, select your Personal Team → Manage Certificates… → **+** → Apple Development. Then rebuild.
 
